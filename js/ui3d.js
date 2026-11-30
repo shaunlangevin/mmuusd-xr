@@ -194,7 +194,7 @@ export class InfoPanel extends CanvasPanel {
     const items = [];
     const read = st.canRead ? { id: 'read', label: st.speaking ? t.stop : t.readBtn, w: 1.3 } : null;
     if (st.go) {   // self-guided tour: one big Next; the rest steps back (build rule R3)
-      items.push({ id: 'go', label: st.go === 'done' ? t.done : t.goNext, w: 3.4, hero: true });
+      items.push({ id: 'go', label: st.go === 'done' ? t.done : st.go === 'play' ? t.goPlay : t.goNext, w: 3.4, hero: true });
       if (st.hasAudio) items.push({ id: 'listen', label: st.playing ? t.stop : t.listen, w: 1.1 });
       else if (read) items.push(read);
       if (st.canShort && !st.notice) items.push({ id: 'words', label: st.short ? t.allWords : t.keyWords, w: 1.4 });

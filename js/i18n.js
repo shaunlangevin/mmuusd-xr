@@ -20,7 +20,7 @@ export const UI = {
     practiceDone: 'You’ve got it! Press Close, then explore the stone.', hide: 'Hide', dragMe: 'Grab to move', showAgain: 'Show reading',
     optHeadset: 'Headset number', optNotice: 'Notice first', headsetQ: 'Which headset is this?', headsetHelp: 'Pick the number on this headset’s sticker. It only needs to be picked once.',
     walkAround: 'Walk around', lookHere: (n) => `Dot ${n}`,
-    nextStop: 'Next stop ▶', finishTour: 'Finish tour ✓', goNext: 'Next', done: 'Done ✓',
+    nextStop: 'Next stop ▶', finishTour: 'Finish tour ✓', goNext: 'Next', goPlay: 'Play', done: 'Done ✓',
     clueOf: (n, t) => `CLUE ${n} OF ${t}`, hint: 'Hint', clueHelp: 'Point at the stone where you think the clue is. A dot will appear.',
     placeWalk: 'Point at the floor, then pull the trigger (or pinch) to set it down.',
     placeTable: 'Point at a table or the floor, then pull the trigger (or pinch) to set it down.',
@@ -40,9 +40,11 @@ export const UI = {
     textView: 'Read it all as text', textViewTitle: 'Everything on this artifact, as text', bigQuestion: 'BIG QUESTION', lookFirst: 'LOOK CLOSELY FIRST',
     signsTitle: 'Three real cuneiform signs',
     signs: [['king', 'LUGAL'], ['god, sky', 'AN / DINGIR'], ['house', 'É']],
-    cartTitle: 'Read the king’s name',
+    cartTitle: 'Two names, the same signs',
+    nameP: 'Ptolemy', nameC: 'Cleopatra',
     cartSigns: [['P', 'stool'], ['T', 'bread'], ['O', 'rope'], ['L', 'lion'], ['M', ''], ['I', 'reeds'], ['S', 'cloth']],
-    cartNote: 'Sound it out: P-T-O-L-M-I-S → Ptolemy',
+    cleoSigns: [['K', 'basket'], ['L', 'lion'], ['E', 'reed'], ['O', 'rope'], ['P', 'stool'], ['A', 'vulture'], ['T', 'hand'], ['R', 'mouth'], ['A', 'vulture'], ['', 'a woman']],
+    cartNote: 'Same sign, same sound: P, O and L',
     magnifier: 'Magnifier', magnifierNote: 'A close-up of the real carving',
     keyWords: 'Key words', allWords: 'All the words',
     mapNote: 'Simplified map',
@@ -76,7 +78,7 @@ export const UI = {
     practiceDone: '¡Lo lograste! Toca Cerrar y explora la piedra.', hide: 'Ocultar', dragMe: 'Agarra para mover', showAgain: 'Mostrar lectura',
     optHeadset: 'Número del visor', optNotice: 'Primero observa', headsetQ: '¿Qué visor es este?', headsetHelp: 'Elige el número de la etiqueta de este visor. Solo hay que elegirlo una vez.',
     walkAround: 'Camina alrededor', lookHere: (n) => `Punto ${n}`,
-    nextStop: 'Siguiente parada ▶', finishTour: 'Terminar el recorrido ✓', goNext: 'Siguiente', done: 'Listo ✓',
+    nextStop: 'Siguiente parada ▶', finishTour: 'Terminar el recorrido ✓', goNext: 'Siguiente', goPlay: 'Reproducir', done: 'Listo ✓',
     clueOf: (n, t) => `PISTA ${n} DE ${t}`, hint: 'Ayuda', clueHelp: 'Apunta a la piedra donde crees que está la pista. Aparecerá un punto.',
     placeWalk: 'Apunta al piso y aprieta el gatillo (o junta los dedos) para colocarla.',
     placeTable: 'Apunta a una mesa o al piso y aprieta el gatillo (o junta los dedos) para colocarla.',
@@ -96,9 +98,11 @@ export const UI = {
     textView: 'Leer todo como texto', textViewTitle: 'Todo sobre este objeto, como texto', bigQuestion: 'GRAN PREGUNTA', lookFirst: 'PRIMERO MIRA CON ATENCIÓN',
     signsTitle: 'Tres signos cuneiformes reales',
     signs: [['rey', 'LUGAL'], ['dios, cielo', 'AN / DINGIR'], ['casa', 'É']],
-    cartTitle: 'Lee el nombre del rey',
+    cartTitle: 'Dos nombres, los mismos signos',
+    nameP: 'Ptolomeo', nameC: 'Cleopatra',
     cartSigns: [['P', 'banco'], ['T', 'pan'], ['O', 'cuerda'], ['L', 'león'], ['M', ''], ['I', 'juncos'], ['S', 'tela']],
-    cartNote: 'Pronúncialo: P-T-O-L-M-I-S → Ptolomeo',
+    cleoSigns: [['K', 'cesta'], ['L', 'león'], ['E', 'junco'], ['O', 'cuerda'], ['P', 'banco'], ['A', 'buitre'], ['T', 'mano'], ['R', 'boca'], ['A', 'buitre'], ['', 'mujer']],
+    cartNote: 'Mismo signo, mismo sonido: P, O y L',
     magnifier: 'Lupa', magnifierNote: 'Un acercamiento del tallado real',
     keyWords: 'Palabras clave', allWords: 'Todas las palabras',
     mapNote: 'Mapa simplificado',
@@ -117,6 +121,10 @@ export const UI = {
 export const SIGN_CHARS = ['\u{12217}', '\u{1202D}', '\u{1208D}'];
 // Ptolemy's name in hieroglyphs: p (stool, Q3), t (bread, X1), o (rope, V4), l (lion, E23), m (Aa15), i (two reeds, M17a), s (folded cloth, S29)
 export const CARTOUCHE_CHARS = ['\u{132AA}', '\u{133CF}', '\u{1336F}', '\u{130ED}', '\u{1341D}', '\u{131CC}', '\u{132F4}'];
+// Cleopatra's name (from the Philae obelisk, as Champollion compared it): k (basket, V31), l (lion), e (reed, M17), o (rope), p (stool),
+// a (vulture, G1), t (hand, D46), r (mouth, D21), a (vulture), then bread + egg, which follow a woman's name (Budge 1893)
+export const CLEO_CHARS = ['\u{133A1}', '\u{130ED}', '\u{131CB}', '\u{1336F}', '\u{132AA}', '\u{1313F}', '\u{130A7}', '\u{1308B}', '\u{1313F}', '\u{133CF}\u{13187}'];
+export const SHARED = { p: [0, 2, 3], c: [4, 3, 1] };   // stool P, rope O, lion L in each name
 
 // pick a language string from {en, es} objects (falls back to English)
 export function L(obj, lang) {

@@ -145,6 +145,7 @@ let rigAng = -0.65;            // which side the open panel went to (negative = 
 let touring = false, tourStep = -1, tourPending = false, tourTurn = null;
 // self-guided tour: each headset walks its own student through the teacher's chosen stops (dot indexes)
 let selfGuided = false, selfStops = [], selfPos = 0, selfDone = false, lastSelfAt = 0;
+let selfStarted = false;   // self-guided: silent until the student's first tap (Shaun, Nov 17); that tap also lets the headset play sound
 let moveOK = true;             // teacher can switch off panel dragging
 const audioOK = { en: [], es: [] };
 const noticeOK = { en: [], es: [] };   // recorded "Look closely" prompts: audio/<lang>/01-notice.mp3 …
@@ -187,6 +188,7 @@ async function loadExhibit() {
   root.add(model);
   computeAnchors();
   buildMarkers();
+  buildOutlines();
   buildRuler();
   if (EX.backdrop) loadBackdrop(exPath(EX.backdrop));
   checkAudio();
@@ -248,13 +250,34 @@ function computeAnchors() {
   }
 }
 
+// A thin oval drawn on the carving itself, for a dot with "outline": {x, h, rx, ry} (metres from the centre line, height 0–1, radii in metres)
+function buildOutlines() {
+  outlines.forEach((o) => root.remove(o.mesh)); outlines = [];
+  root.position.set(0, 0, 0); root.rotation.set(0, 0, 0); root.scale.setScalar(1); root.updateMatrixWorld(true);
+  const H = model.userData.height;
+  DOTS.forEach((d, i) => {
+    const o = d.outline; if (!o) return;
+    const a = THREE.MathUtils.degToRad(d.angle || 0), dir = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+    const side = new THREE.Vector3(dir.z, 0, -dir.x).multiplyScalar(o.x || 0);
+    raycaster.set(dir.clone().multiplyScalar(4).add(side).setY(o.h * H), dir.clone().negate()); raycaster.far = 5;
+    const hit = raycaster.intersectObject(model, true)[0]; if (!hit) return;
+    const pts = new THREE.EllipseCurve(0, 0, o.rx, o.ry).getPoints(64).map((p) => new THREE.Vector3(p.x, p.y, 0));
+    const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 96, 0.0016, 6, true);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffd36b, transparent: true, opacity: 0.7, depthWrite: false }));
+    mesh.position.copy(hit.point).addScaledVector(dir, 0.004);
+    mesh.lookAt(hit.point.clone().addScaledVector(dir, 1));
+    mesh.visible = false; mesh.renderOrder = 4;
+    root.add(mesh); outlines.push({ i, mesh });
+  });
+}
+
 function buildMarkers() {
   markers = DOTS.map((d, i) => {
     const m = new THREE.Mesh(new THREE.CircleGeometry(0.5, 40),
       new THREE.MeshBasicMaterial({ map: markerTexture(i + 1, false), transparent: true }));
     const halo = new THREE.Mesh(new THREE.RingGeometry(0.56, 0.72, 40),
       new THREE.MeshBasicMaterial({ color: 0xffe2a8, transparent: true, opacity: 0.5, depthWrite: false }));
-    m.add(halo); m.userData = { index: i, halo, hover: false }; m.renderOrder = 5;
+    m.add(halo); m.userData = { index: i, halo, hover: false, baseOpacity: 1 }; m.renderOrder = 5;
     scene.add(m); return m;
   });
 }
@@ -263,7 +286,7 @@ function refreshMarkerLooks() {
     const f = tracking() && found.has(i);
     m.material.map = markerTexture(i + 1, f); m.material.needsUpdate = true;
     const dim = touring && i !== tourStep;   // during a tour only the current dot is "live"
-    m.material.opacity = dim ? 0.35 : 1;
+    m.userData.baseOpacity = dim ? 0.35 : 1; m.material.opacity = m.userData.baseOpacity;
     m.userData.halo.visible = !f && !dim;
   });
 }
@@ -335,7 +358,7 @@ function playClip(i, kind = 'main') {
   audio.play().then(() => { playing = true; refreshInfo(); }).catch((e) => { playingIndex = -1; console.warn('audio', e); });
 }
 // Auto-play (a support): the right clip starts by itself when a prompt, a reading or Tell me more appears
-const autoOn = () => (acc('auto') || selfGuided) && !frozen;   // a self-guided tour always auto-plays
+const autoOn = () => !frozen && (selfGuided ? selfStarted : acc('auto'));   // a self-guided tour auto-plays once the student has pressed Play
 function autoPlay(i, kind) { if (autoOn() && typeof i === 'number' && openIndex === i && !hidden) playClip(i, kind); }
 function stopAudio() { audio.pause(); playing = false; playingIndex = -1; }
 audio.addEventListener('ended', () => { playing = false; playingIndex = -1; refreshInfo(); });
@@ -387,8 +410,17 @@ function readText(st) {
 function toggleRead() { if (speaking) { stopSpeech(); refreshInfo(); } else speak(readText(infoState())); }
 
 // ═════════════ markers per frame ═════════════════════════════════
+// Dots step back while a student reads (build rule R9: remove the cue once it has done its job).
+// Two seconds after a panel opens, the dots, check marks and tour ring fade almost away so the carving shows;
+// pointing at a dot, hiding the panel, or moving on brings them back.
+const FADE_AFTER = 2000, FADED = 0.12;
+let fadeK = 1, openedAt = 0, lastMarkT = 0, outlines = [];
 function updateMarkers(time) {
   const show = !placing && root.visible && !options.mesh.visible;
+  const now = performance.now(), dt = Math.min(0.1, (now - lastMarkT) / 1000 || 0); lastMarkT = now;
+  const reading = typeof openIndex === 'number' && openIndex >= 0 && !hidden && performance.now() - openedAt > FADE_AFTER;   // one clock (XR frame times can differ)
+  const fadeTo = reading ? FADED : 1;
+  fadeK += (fadeTo - fadeK) * Math.min(1, dt * (calm() ? 2 : 4)); if (Math.abs(fadeTo - fadeK) < 0.004) fadeK = fadeTo;   // settle exactly (no endless tiny change)
   const k = sizeScale();
   const base = mode === 'desktop' ? 0.085 : (k < 1 ? 0.04 : 0.075);
   markers.forEach((m, i) => {
@@ -402,7 +434,14 @@ function updateMarkers(time) {
     const pop = m.userData.popAt && !calm() ? Math.max(0, 1 - (time - m.userData.popAt) / 600) : 0;   // little bounce when revealed (not in Calm mode)
     m.scale.setScalar(base * (m.userData.hover ? 1.25 : 1) * (openIndex === i ? 1.2 : 1) * (1 + 0.8 * Math.sin(pop * Math.PI)));
     m.userData.halo.material.opacity = calm() ? 0.35 : 0.25 + 0.3 * (0.5 + 0.5 * Math.sin(time * 0.004 + i));
+    const k2 = m.userData.hover ? 1 : fadeK;
+    m.material.opacity = m.userData.baseOpacity * k2; m.userData.halo.material.opacity *= k2;
   });
+  // the gentle outline on the carving (e.g. the cartouche) while its dot is open
+  for (const o of outlines) {
+    o.mesh.visible = show && openIndex === o.i && !hidden;
+    if (o.mesh.visible) o.mesh.material.opacity = calm() ? 0.75 : 0.5 + 0.3 * (0.5 + 0.5 * Math.sin(time * 0.0025));
+  }
   if (ruler && ruler.visible) ruler.userData.labels.forEach((l) => l.quaternion.copy(camera.quaternion));
   // tour: pulsing ring around the current dot
   const tm = touring && markers[tourStep];
@@ -411,7 +450,7 @@ function updateMarkers(time) {
     const pulse = calm() ? 0.5 : 0.5 + 0.5 * Math.sin(time * 0.006);   // Calm mode: a steady ring
     tourRing.position.copy(tm.position); tourRing.quaternion.copy(camera.quaternion);
     tourRing.scale.setScalar(tm.scale.x * (1.15 + 0.35 * pulse));
-    tourRing.material.opacity = 0.45 + 0.5 * (1 - pulse);
+    tourRing.material.opacity = (0.45 + 0.5 * (1 - pulse)) * (tm.userData.hover ? 1 : fadeK);
   }
 }
 
@@ -456,6 +495,7 @@ function openInfo(i) {
   if (openIndex === 'practice') closeInfo();
   i = ((i % n) + n) % n;
   if (openIndex !== i) { if (playingIndex !== i) stopAudio(); stopSpeech(); expanded = false; }
+  if (openIndex !== i) openedAt = performance.now();
   openIndex = i; hidden = false;
   if (tracking() && !found.has(i)) {
     found.add(i); revealed.add(i); refreshMarkerLooks(); refreshTracker(); refreshClue();
@@ -491,7 +531,7 @@ function baseInfoState() {
     return { dot: DOTS[openIndex], index: openIndex, lang: S.lang, notice: true, single: true,
       hasAudio: hasAudio(openIndex, 'notice'), playing: playing && playingKind === 'notice' && playingIndex === openIndex,
       canReveal: !touring || selfGuided, wait: touring && !selfGuided, noClose: touring && mode !== 'desktop', found: tracking() && found.has(openIndex),
-      go: selfGuided && openIndex === tourStep ? 'reveal' : null };
+      go: selfGuided && openIndex === tourStep ? (selfStarted ? 'reveal' : 'play') : null };
   }
   if (openIndex === 'finish') {
     const f = EX.finish;
@@ -506,7 +546,7 @@ function baseInfoState() {
     hasAudio: hasAudio(openIndex, panelKind()), hasMore: !!(d.more || (d.law && d.law.original)),
     lawCredit: EX.lawCredit, credit: (d.id === 'height' || d.extra === 'height') ? L(EX.model.credit, S.lang) : '',
     nextStop: selfGuided && openIndex === tourStep ? (selfPos < selfStops.length - 1 ? 'next' : 'finish') : null,
-    go: selfGuided && openIndex === tourStep ? (selfPos < selfStops.length - 1 ? 'next' : 'done') : null,
+    go: selfGuided && openIndex === tourStep ? (!selfStarted ? 'play' : selfPos < selfStops.length - 1 ? 'next' : 'done') : null,
   };
 }
 
@@ -559,7 +599,7 @@ const extraCache = {};
 function extraCanvas(kind) {
   const key = kind + S.lang;
   if (!extraCache[key]) {
-    const c = document.createElement('canvas'); c.width = 1000; c.height = kind === 'map' ? 760 : 560;
+    const c = document.createElement('canvas'); c.width = 1000; c.height = kind === 'map' || kind === 'cartouche' ? 760 : 560;
     if (kind === 'map') drawMap(c, S.lang); else if (kind === 'cartouche') drawCartouche(c, S.lang, hasHieroFont); else drawSigns(c, S.lang, hasCuneiformFont);
     extraCache[key] = c;
   }
@@ -767,7 +807,7 @@ function showCard() {
     $('card-think-label').textContent = '';
     $('card-think').textContent = tt.stems.join('  ') + (st.wait ? '  ' + tt.waitReveal : '');
     $('card-showme').hidden = !st.canReveal;
-    $('card-showme').classList.toggle('hero', !!st.go); if (st.go) $('card-showme').textContent = tt.goNext + ' ▶';
+    $('card-showme').classList.toggle('hero', !!st.go); if (st.go) $('card-showme').textContent = (st.go === 'play' ? tt.goPlay : tt.goNext) + ' ▶';
     $('card-listen').hidden = !st.hasAudio; $('card-listen').textContent = st.playing ? tt.stop : tt.listen;
     $('card-read').hidden = !st.canRead; $('card-read').textContent = speaking ? tt.stop : tt.readBtn;
     $('card-close').hidden = !!st.noClose || !!st.go; $('card-close').textContent = tt.close;
@@ -810,7 +850,7 @@ function showCard() {
   $('card-prev').hidden = $('card-next').hidden = !!st.single;
   $('card-close').hidden = !!st.noClose || !!st.go;   // self-guided: the big Next is the way on
   $('card-prev').textContent = tt.back; $('card-next').textContent = tt.next; $('card-close').textContent = tt.close;
-  $('card-nextstop').hidden = !st.go; $('card-nextstop').textContent = st.go === 'done' ? tt.done : tt.goNext + ' ▶'; $('card-nextstop').classList.toggle('hero', !!st.go);
+  $('card-nextstop').hidden = !st.go; $('card-nextstop').textContent = st.go === 'done' ? tt.done : (st.go === 'play' ? tt.goPlay : tt.goNext) + ' ▶'; $('card-nextstop').classList.toggle('hero', !!st.go);
   if (st.go) { $('card-moreBtn').hidden = true; }
   afterCard();
 }
@@ -826,7 +866,7 @@ function openFromKeyboard(i) {
   focusCard = true; focusBack = i; openInfo(i);
 }
 $('card-close').onclick = closeInfo;
-$('card-nextstop').onclick = () => nextSelfStop();
+$('card-nextstop').onclick = () => selfGo();
 $('card-words').onclick = () => { allWords = !allWords; refreshInfo(false); };
 $('card-prev').onclick = () => openInfo(openIndex - 1);
 $('card-next').onclick = () => openInfo(openIndex + 1);
@@ -837,7 +877,7 @@ function toggleMore() {
   expanded = !expanded; refreshInfo();
   if (expanded && !(playing && playingIndex === openIndex)) autoPlay(openIndex, 'more');
 }
-$('card-showme').onclick = () => showReading(openIndex);
+$('card-showme').onclick = () => (selfGuided && openIndex === tourStep ? selfGo() : showReading(openIndex));
 
 // ═════════════ tracker / toolbar / options ═══════════════════════
 function refreshTracker() {
@@ -1250,7 +1290,7 @@ function onPanelButton(id) {
   if (id === 'close' && openIndex === 'practice') return finishPractice();
   if (id === 'reveal') return showReading(openIndex);
   if (id === 'nextStop') return nextSelfStop();
-  if (id === 'go') return noticePhase(openIndex) ? showReading(openIndex) : nextSelfStop();   // self-guided: the one big Next
+  if (id === 'go') return selfGo();   // self-guided: the one big button
   if (id === 'close') closeInfo();
   else if (id === 'next') openInfo(openIndex + 1);
   else if (id === 'prev') openInfo(openIndex - 1);
@@ -1623,7 +1663,7 @@ function syncSelfTour(r) {
   if (!DOTS.length) return;
   const list = stopList(r);
   if (r.selfTourAt !== lastSelfAt) {   // started (or restarted) by the teacher
-    lastSelfAt = r.selfTourAt; selfDone = false; selfStops = list; selfPos = 0;
+    lastSelfAt = r.selfTourAt; selfDone = false; selfStops = list; selfPos = 0; selfStarted = false;
     selfGuided = true; setTour(true, selfStops[0]); return;
   }
   if (selfDone) return;
@@ -1635,6 +1675,16 @@ function syncSelfTour(r) {
     else { selfPos = Math.max(0, list.findIndex((i) => i > tourStep)); if (list[selfPos] < tourStep) selfPos = list.length - 1; setTour(true, list[selfPos]); }
     refreshMarkerLooks(); if (openIndex !== -1) refreshInfo(false);
   }
+}
+function selfGo() {
+  if (!selfGuided) return;
+  if (!selfStarted) {   // first tap: start the narration here (the prompt, or the reading if there is no prompt)
+    selfStarted = true;
+    if (noticePhase(openIndex)) { if (hasAudio(openIndex, 'notice')) playClip(openIndex, 'notice'); else showReading(openIndex); }
+    else playClip(openIndex, 'main');
+    refreshInfo(false); return;
+  }
+  if (noticePhase(openIndex)) showReading(openIndex); else nextSelfStop();
 }
 function nextSelfStop() {
   if (!selfGuided) return;
@@ -1933,7 +1983,7 @@ renderer.setAnimationLoop((time, frame) => {
     practiceState: () => ({ stage: practice && practice.stage, done: practiceDone, card: practiceCard.mesh.visible, hint: hint.mesh.visible && hint.text }),
     noticeState: () => ({ notice: S.notice, phase: noticePhase(openIndex), shown: [...readingShown] }),
     showReading, practiceCard, dotsInfo: () => DOTS.map((d) => ({ id: d.id, hit: d._hit })), ACC, applyAccess, accState: () => ({ ...accNow(), zoom: panel.zoom, speaking, canSpeak: canSpeak(), voices: voices.length }), readText: () => readText(infoState()), toggleRead, syncRemoteAccess,
-    grabState: () => ({ grab: !!grab, placePref, rigAng, hidden }), nextSelfStop, tourState: () => ({ touring, tourStep, tourPending, selfGuided, selfStops: [...selfStops], selfPos, selfDone, turning: !!tourTurn, guide: guide.visible, guideText: guideLabelText, moveOK, headset: HEADSET, room: ROOM, frozen }), freezePanel, isFrozen: () => frozen, rigState: () => ({ rigGoal: rigGoal && rigGoal.toArray(), rigAway, xrFrames }), currentClue, useHint, revealed, toolbar, panel, options, extra, tracker, S, setSetting, openInfo, closeInfo,
+    grabState: () => ({ grab: !!grab, placePref, rigAng, hidden }), nextSelfStop, markerLook: () => ({ openFor: Math.round(performance.now() - openedAt), fade: +fadeK.toFixed(2), opacity: markers.map((m) => +m.material.opacity.toFixed(2)), outline: outlines.map((o) => ({ i: o.i, visible: o.mesh.visible })) }), tourState: () => ({ touring, tourStep, tourPending, selfStarted, selfGuided, selfStops: [...selfStops], selfPos, selfDone, turning: !!tourTurn, guide: guide.visible, guideText: guideLabelText, moveOK, headset: HEADSET, room: ROOM, frozen }), freezePanel, isFrozen: () => frozen, rigState: () => ({ rigGoal: rigGoal && rigGoal.toArray(), rigAway, xrFrames }), currentClue, useHint, revealed, toolbar, panel, options, extra, tracker, S, setSetting, openInfo, closeInfo,
     state: () => ({ mode, placing, S: { ...S }, openIndex, expanded, found: [...found], finishShown, clue: currentClue(), revealed: [...revealed],
       panel: panel.mesh.visible, extra: extra.mesh.visible, options: options.mesh.visible, toolbarItems: toolbar.items,
       ruler: !!ruler?.visible, root: root.position.toArray().map((v) => +v.toFixed(2)), scale: +root.scale.x.toFixed(2),

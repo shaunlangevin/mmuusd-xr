@@ -283,6 +283,12 @@
           "Adentro: Ptolomeo",
           "Los signos pueden representar sonidos"
         ]
+      },
+      "outline": {
+        "x": 0.048,
+        "h": 0.783,
+        "rx": 0.042,
+        "ry": 0.0135
       }
     },
     {

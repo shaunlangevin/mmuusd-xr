@@ -160,7 +160,9 @@ export default (test) => {
     const send = room(p, '5a');
     await send({ selfTourAt: Date.now(), stops: '1,2' }, 1200);
     ok(await p.isVisible('#card') && await p.isVisible('#card-showme'), 'stop 1 opens with its prompt and the big Next');
-    eq(await p.textContent('#card-showme'), 'Next ▶', 'one big Next on the question'); ok(await p.$eval('#card-showme', (b) => b.classList.contains('hero')), 'it is the big button');
+    eq(await p.textContent('#card-showme'), 'Play ▶', 'silent until the student presses Play');
+    await p.click('#card-showme'); await sleep(300);
+    eq(await p.textContent('#card-showme'), 'Next ▶', 'then one big Next on the question'); ok(await p.$eval('#card-showme', (b) => b.classList.contains('hero')), 'it is the big button');
     ok(!(await p.isVisible('#card-close')), 'no Close to wander off the tour');
     ok(!(await p.isVisible('#card-nextstop')), 'no Next stop on the prompt');
     await p.click('#card-showme'); await sleep(300);
@@ -184,9 +186,11 @@ export default (test) => {
     ok(await p.isVisible('#card-extra img'), 'the picture shows');
     ok(await p.evaluate(() => [...document.fonts].some((f) => f.family.replace(/"/g, '') === 'SteleHiero' && f.status === 'loaded')), 'the hieroglyph font loaded');
     // the seven signs really draw (not empty boxes): each is wider than a space in the font
-    const widths = await p.evaluate(async () => { const { CARTOUCHE_CHARS } = await import('./js/i18n.js'); const c = document.createElement('canvas').getContext('2d'); c.font = '100px SteleHiero';
-      return CARTOUCHE_CHARS.map((ch) => Math.round(c.measureText(ch).width)); });
-    ok(widths.length === 7 && widths.every((w) => w > 20), `every sign has a shape (${widths})`);
+    const widths = await p.evaluate(async () => { const { CARTOUCHE_CHARS, CLEO_CHARS } = await import('./js/i18n.js'); const c = document.createElement('canvas').getContext('2d'); c.font = '100px SteleHiero';
+      const box = c.measureText('\u{13430}').width;   // a sign the font doesn't have: drawn as a fallback box
+      return { p: CARTOUCHE_CHARS.map((ch) => Math.round(c.measureText(ch).width)), c: CLEO_CHARS.map((ch) => Math.round(c.measureText(ch).width)), box: Math.round(box) }; });
+    ok(widths.p.length === 7 && widths.p.every((w) => w > 20), `every Ptolemy sign has a shape (${widths.p})`);
+    ok(widths.c.length === 10 && widths.c.every((w) => w > 20), `every Cleopatra sign has a shape (${widths.c})`);
     eq(pageErrors(p), [], 'page errors');
     await p.close();
   });

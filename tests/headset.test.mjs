@@ -135,8 +135,11 @@ export default (test) => {
     eq([s.touring, s.self, s.stops, s.open, s.notice], [true, true, [0, 1, 4], 0, true], 'starts at stop 1 with the look-closely prompt');
     eq(s.shown, [0, 1, 4], 'only the stops show');
     eq(s.btns[0], 'go', 'one big Next button comes first (no waiting for the teacher)'); ok(!s.btns.includes('reveal') && !s.btns.includes('more') && !s.btns.includes('close'), 'and the other buttons step back');
+    await sleep(1500);
+    s = await ts(); eq([s.playing, s.next], [false, 'play'], 'silent until the student presses Play');
+    await press(p, 'panel', 'go');
     await playingSoon('notice');
-    s = await ts(); eq([s.playing, s.kind], [true, 'notice'], 'auto-play is on during a self-guided tour');
+    s = await ts(); eq([s.playing, s.kind, s.notice, s.next], [true, 'notice', true, 'reveal'], 'Play starts the question; from now on recordings play by themselves');
     await press(p, 'panel', 'go'); await sleep(400);
     s = await ts(); eq(s.notice, false, 'Next reveals the reading'); ok(s.btns[0] === 'go' && s.next === 'next', 'the same big Next moves on after the reading');
     await playingSoon('main');
@@ -152,7 +155,7 @@ export default (test) => {
     s = await ts(); eq([s.touring, s.self, s.done], [false, false, true], 'tour finished'); eq(s.shown.length, 9, 'every dot appears for free exploring');
     await send({}, 900); s = await ts(); eq(s.touring, false, 'an unchanged record does not restart it');
     await send({ selfTourAt: Date.now() + 5 }, 1800); await openSoon(0);
-    s = await ts(); eq([s.touring, s.self, s.pos, s.shown], [true, true, 0, [0, 1, 4]], 'Restart for everyone: back to stop 1');
+    s = await ts(); eq([s.touring, s.self, s.pos, s.shown, s.next], [true, true, 0, [0, 1, 4], 'play'], 'Restart for everyone: back to stop 1, silent again');
     await send({ stops: '1,3' }, 1200); s = await ts(); eq([s.stops, s.shown], [[0, 2], [0, 2]], 'the teacher changes the stops mid-tour');
     await send({ selfTourAt: null, tour: true, tourDot: 4, tourAt: Date.now() + 10 }, 1800);
     s = await ts(); eq([s.touring, s.self], [true, false], 'a teacher-led tour takes over'); eq(s.shown.length, 9, 'all dots show again (dimmed)');
@@ -172,6 +175,7 @@ export default (test) => {
     const ts = () => p.evaluate(() => { const D = window.__dbg, t = D.tourState(), s = D.state(); return { step: t.tourStep, pending: t.tourPending, guide: t.guide, guideText: t.guideText, open: s.openIndex }; });
     await p.waitForFunction(() => window.__dbg.state().openIndex === 0, null, { timeout: 8000 }).catch(() => {});
     let s = await ts(); eq([s.step, s.open], [0, 0], 'stop 1 (the front) opens: the student is already facing it');
+    await press(p, 'panel', 'go'); await sleep(300);   // Play
     await press(p, 'panel', 'go'); await sleep(300);
     await press(p, 'panel', 'go'); await sleep(900);
     s = await ts(); eq([s.step, s.pending, s.open], [5, true, -1], 'stop 2 is dot 6 on the back: it waits');
@@ -204,6 +208,22 @@ export default (test) => {
     await p.evaluate(() => window.__dbg.openInfo(2)); await sleep(800);
     await p.evaluate(() => window.__dbg.showReading(2)); await sleep(500);
     eq((await ex()).visible, false, 'hieroglyphs: the magnifier goes away once the reading shows (nothing else to picture)');
+    eq(pageErrors(p), [], 'page errors');
+    await p.close();
+  });
+
+  test('dots fade while a student reads, and the cartouche gets a gentle outline', async () => {
+    const p = await page({ xr: true });
+    await ready(p, '?headset=2&exhibit=rosetta-stone&room=off&practice=off&notice=off');
+    await p.click('#btn-vr'); await sleep(2000);
+    const look = () => p.evaluate(() => window.__dbg.markerLook());
+    let m = await look(); ok(m.opacity.every((o) => o > 0.9), 'nothing open: dots at full strength'); ok(m.outline.every((o) => !o.visible), 'no outline yet');
+    await p.evaluate(() => window.__dbg.openInfo(3));
+    await p.waitForFunction(() => window.__dbg.markerLook().openFor > 3500, null, { timeout: 20000 }); await sleep(1500);
+    m = await look(); ok(m.opacity.every((o) => o < 0.35), `reading: dots fade so the carving shows (${m.opacity})`);
+    eq(m.outline, [{ i: 3, visible: true }], 'the cartouche outline shows while dot 4 is open');
+    await p.evaluate(() => window.__dbg.closeInfo()); await sleep(2500);
+    m = await look(); ok(m.opacity.every((o) => o > 0.8), `panel closed: dots come back (${m.opacity})`); ok(!m.outline[0].visible, 'outline gone');
     eq(pageErrors(p), [], 'page errors');
     await p.close();
   });
@@ -260,6 +280,7 @@ export default (test) => {
     ok((await st(p)).btns.includes('read'), 'Read to me button on the panel');
     await p.evaluate(() => window.__dbg.toggleRead()); await p.waitForFunction(() => !window.__dbg.accState().speaking, null, { timeout: 10000 });
     ok((await p.evaluate(() => window.__spoken.join(' '))).startsWith('Look closely.'), 'reads the prompt');
+    await p.waitForFunction(() => [0.12, 1].includes(window.__dbg.markerLook().fade), null, { timeout: 15000 });   // let the reading fade settle first
     const halo = await p.evaluate(async () => { const m = window.__dbg.markers[0].userData.halo.material, a = m.opacity; await new Promise((r) => setTimeout(r, 300)); return a === m.opacity; });
     ok(halo, 'Calm mode: dots stop pulsing');
     await send({ access: null, bigText: null }); const c = await acc(); eq([c.big, c.read, c.calm, c.zoom], [false, false, false, 1], 'cleared');
