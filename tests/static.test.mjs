@@ -88,8 +88,8 @@ export default (test) => {
       for (const lang of ['en', 'es']) {
         const a = path.join(dir, 'audio', lang);
         if (!fs.existsSync(a)) continue;
-        const allowed = new Set([...dots.flatMap((_, i) => ['', '-notice', '-more'].map((k) => String(i + 1).padStart(2, '0') + k + '.mp3')), 'finish.mp3']);
-        for (const f of fs.readdirSync(a)) if (f.endsWith('.mp3')) need(allowed.has(f), `audio/${lang}/${f}: name it 01.mp3 … ${String(dots.length).padStart(2, '0')}.mp3, 01-notice.mp3 …, 01-more.mp3 …, or finish.mp3`);
+        const allowed = new Set([...dots.flatMap((_, i) => ['', '-notice', '-more'].map((k) => String(i + 1).padStart(2, '0') + k + '.mp3')), 'finish.mp3', 'tour-done.mp3']);
+        for (const f of fs.readdirSync(a)) if (f.endsWith('.mp3')) need(allowed.has(f), `audio/${lang}/${f}: name it 01.mp3 … ${String(dots.length).padStart(2, '0')}.mp3, 01-notice.mp3 …, 01-more.mp3 …, finish.mp3 or tour-done.mp3`);
       }
       ok(!problems.length, problems.join('\n      '));
     });

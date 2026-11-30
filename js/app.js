@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { UI, L } from './i18n.js';
 import { drawMap, drawSigns, drawCartouche, drawMagnifier, loadCuneiformFont, loadHieroFont } from './extras.js';
-import { InfoPanel, ExtraPanel, Toolbar, Tracker, ClueCard, OptionsPanel, HintPanel, FreezePanel, HandleBar, ShowTab, PracticeCard, markerTexture, labelPlane, arrowTexture } from './ui3d.js';
+import { InfoPanel, ExtraPanel, Toolbar, Tracker, ClueCard, OptionsPanel, HintPanel, FreezePanel, HandleBar, ShowTab, PracticeCard, markerTexture, ringTexture, labelPlane, arrowTexture } from './ui3d.js';
 import * as CFG from './firebase-config.js';
 
 const $ = (id) => document.getElementById(id);
@@ -150,7 +150,7 @@ let moveOK = true;             // teacher can switch off panel dragging
 const audioOK = { en: [], es: [] };
 const noticeOK = { en: [], es: [] };   // recorded "Look closely" prompts: audio/<lang>/01-notice.mp3 …
 const moreOK = { en: [], es: [] };     // recorded "Tell me more" parts: audio/<lang>/01-more.mp3 …
-let audioFinish = { en: false, es: false };
+let audioFinish = { en: false, es: false }, audioTourDone = { en: false, es: false };
 const audio = new Audio(); let playing = false, playingIndex = -1, playingKind = 'main';
 const tmpM = new THREE.Matrix4(), tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
 const raycaster = new THREE.Raycaster();
@@ -164,7 +164,7 @@ const shortNow = (i) => canShort(i) && !allWords;
 const kitList = () => (EX?.index.kits || []).filter((k) => Array.isArray(k.exhibits));
 const sizeScale = () => (S.size === 'table' ? TABLE_SCALE : 1);
 const exPath = (f) => `exhibits/${EX.id}/${f}`;
-const clipName = (i, kind = 'main') => (i === 'finish' ? 'finish' : String(i + 1).padStart(2, '0') + (kind === 'main' ? '' : '-' + kind));
+const clipName = (i, kind = 'main') => (typeof i === 'string' ? i : String(i + 1).padStart(2, '0') + (kind === 'main' ? '' : '-' + kind));
 
 // ═════════════ exhibit loading ══════════════════════════════════
 // no-cache = always ask GitHub whether the file changed (cheap), so a new kit or edited text shows up right after an upload
@@ -277,7 +277,10 @@ function buildMarkers() {
       new THREE.MeshBasicMaterial({ map: markerTexture(i + 1, false), transparent: true }));
     const halo = new THREE.Mesh(new THREE.RingGeometry(0.56, 0.72, 40),
       new THREE.MeshBasicMaterial({ color: 0xffe2a8, transparent: true, opacity: 0.5, depthWrite: false }));
-    m.add(halo); m.userData = { index: i, halo, hover: false, baseOpacity: 1 }; m.renderOrder = 5;
+    const ring = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1),   // the thin ring it turns into while a student reads
+      new THREE.MeshBasicMaterial({ map: ringTexture(i + 1, false), transparent: true, opacity: 0, depthWrite: false }));
+    ring.renderOrder = 5; ring.raycast = () => {};   // the dot itself stays the target
+    m.add(halo, ring); m.userData = { index: i, halo, ring, hover: false, baseOpacity: 1 }; m.renderOrder = 5;
     scene.add(m); return m;
   });
 }
@@ -285,6 +288,7 @@ function refreshMarkerLooks() {
   markers.forEach((m, i) => {
     const f = tracking() && found.has(i);
     m.material.map = markerTexture(i + 1, f); m.material.needsUpdate = true;
+    m.userData.ring.material.map = ringTexture(i + 1, f); m.userData.ring.material.needsUpdate = true;
     const dim = touring && i !== tourStep;   // during a tour only the current dot is "live"
     m.userData.baseOpacity = dim ? 0.35 : 1; m.material.opacity = m.userData.baseOpacity;
     m.userData.halo.visible = !f && !dim;
@@ -338,10 +342,11 @@ async function checkAudio() {
     noticeOK[lang] = await Promise.all(DOTS.map((d, i) => (d.notice ? head(exPath(`audio/${lang}/${clipName(i, 'notice')}.mp3`)) : false)));
     moreOK[lang] = await Promise.all(DOTS.map((d, i) => (d.more || d.law?.original ? head(exPath(`audio/${lang}/${clipName(i, 'more')}.mp3`)) : false)));
     audioFinish[lang] = await head(exPath(`audio/${lang}/finish.mp3`));
+    audioTourDone[lang] = await head(exPath(`audio/${lang}/tour-done.mp3`));   // optional: "Finished! Please take your headset off."
   }
   if (openIndex >= 0) refreshInfo();
 }
-function hasAudio(i, kind = 'main') { return i === 'finish' ? audioFinish[S.lang] : !!({ notice: noticeOK, more: moreOK, main: audioOK }[kind][S.lang][i]); }
+function hasAudio(i, kind = 'main') { return i === 'finish' ? audioFinish[S.lang] : i === 'tour-done' ? audioTourDone[S.lang] : !!({ notice: noticeOK, more: moreOK, main: audioOK }[kind][S.lang][i]); }
 // which clip the open panel's Listen plays: the prompt, the "Tell me more" part (once opened), or the reading
 const panelKind = () => (noticePhase(openIndex) ? 'notice' : expanded && typeof openIndex === 'number' && hasAudio(openIndex, 'more') ? 'more' : 'main');
 function toggleAudio(i, kind = 'main') {
@@ -411,8 +416,9 @@ function toggleRead() { if (speaking) { stopSpeech(); refreshInfo(); } else spea
 
 // ═════════════ markers per frame ═════════════════════════════════
 // Dots step back while a student reads (build rule R9: remove the cue once it has done its job).
-// Two seconds after a panel opens, the dots, check marks and tour ring fade almost away so the carving shows;
-// pointing at a dot, hiding the panel, or moving on brings them back.
+// Two seconds after a panel opens, each solid dot (and its check mark, glow and tour ring) melts into a thin hollow ring
+// the same size, so the student still sees where to look but the carving shows through. The open dot's ring stays bright;
+// the others go faint. Pointing at a dot, hiding the panel, or moving on brings the solid dots back.
 const FADE_AFTER = 2000, FADED = 0.12;
 let fadeK = 1, openedAt = 0, lastMarkT = 0, outlines = [];
 function updateMarkers(time) {
@@ -428,14 +434,17 @@ function updateMarkers(time) {
     tmpV.copy(d._p).applyMatrix4(root.matrixWorld);
     tmpV2.copy(d._n).transformDirection(root.matrixWorld);
     m.position.copy(tmpV).addScaledVector(tmpV2, 0.05 * k + 0.012);
-    m.visible = show && (!clueOn() || revealed.has(i) || found.has(i)) && (!selfGuided || selfStops.includes(i));   // self-guided: only the stops until the end
+    m.visible = show && !selfDone && (!clueOn() || revealed.has(i) || found.has(i)) && (!selfGuided || selfStops.includes(i));   // self-guided: only the stops; none once finished
     if (!m.visible) return;
     m.quaternion.copy(camera.quaternion);
     const pop = m.userData.popAt && !calm() ? Math.max(0, 1 - (time - m.userData.popAt) / 600) : 0;   // little bounce when revealed (not in Calm mode)
     m.scale.setScalar(base * (m.userData.hover ? 1.25 : 1) * (openIndex === i ? 1.2 : 1) * (1 + 0.8 * Math.sin(pop * Math.PI)));
     m.userData.halo.material.opacity = calm() ? 0.35 : 0.25 + 0.3 * (0.5 + 0.5 * Math.sin(time * 0.004 + i));
-    const k2 = m.userData.hover ? 1 : fadeK;
-    m.material.opacity = m.userData.baseOpacity * k2; m.userData.halo.material.opacity *= k2;
+    const solid = m.userData.hover ? 1 : 1 - (1 - fadeK) / (1 - FADED);   // 1 = the solid dot, 0 = the thin ring
+    m.material.opacity = m.userData.baseOpacity * solid; m.userData.halo.material.opacity *= solid;
+    const glow = openIndex === i ? (calm() ? 1 : 0.8 + 0.2 * Math.sin(time * 0.003)) : 0.45;   // the open dot's ring gently pulses
+    m.userData.ring.material.opacity = (1 - solid) * glow;
+    m.userData.ring.visible = solid < 0.999;
   });
   // the gentle outline on the carving (e.g. the cartouche) while its dot is open
   for (const o of outlines) {
@@ -450,7 +459,7 @@ function updateMarkers(time) {
     const pulse = calm() ? 0.5 : 0.5 + 0.5 * Math.sin(time * 0.006);   // Calm mode: a steady ring
     tourRing.position.copy(tm.position); tourRing.quaternion.copy(camera.quaternion);
     tourRing.scale.setScalar(tm.scale.x * (1.15 + 0.35 * pulse));
-    tourRing.material.opacity = (0.45 + 0.5 * (1 - pulse)) * (tm.userData.hover ? 1 : fadeK);
+    tourRing.material.opacity = (0.45 + 0.5 * (1 - pulse)) * tm.material.opacity;   // melts away with the dot
   }
 }
 
@@ -532,6 +541,11 @@ function baseInfoState() {
       hasAudio: hasAudio(openIndex, 'notice'), playing: playing && playingKind === 'notice' && playingIndex === openIndex,
       canReveal: !touring || selfGuided, wait: touring && !selfGuided, noClose: touring && mode !== 'desktop', found: tracking() && found.has(openIndex),
       go: selfGuided && openIndex === tourStep ? (selfStarted ? 'reveal' : 'play') : null };
+  }
+  if (openIndex === 'tour-done') {   // the end of a self-guided tour
+    const tt = t();
+    return { dot: { title: tt.tourDoneTitle, text: tt.tourDoneText }, lang: S.lang, badge: '\u2713', found: true, single: true, noClose: true,
+      tourDone: true, hasAudio: hasAudio('tour-done'), playing, hasMore: false, expanded: false };
   }
   if (openIndex === 'finish') {
     const f = EX.finish;
@@ -789,11 +803,40 @@ function showFinish() {
   if (autoOn() && hasAudio('finish')) { playingIndex = -1; playClip('finish'); }
 }
 
+// end of a self-guided tour: the other dots stay hidden; the student is told to take the headset off
+function showTourDone() {
+  openIndex = 'tour-done'; expanded = false; hidden = false; stopAudio(); stopSpeech();
+  if (ruler) ruler.visible = false;
+  extra.mesh.visible = false;
+  refreshInfo(true); refreshTracker();
+  if (selfStarted && hasAudio('tour-done')) { playingIndex = -1; playClip('tour-done'); }
+}
+// "Start over" (for the next student): this headset only, back to stop 1 with fresh progress
+function startOver() {
+  if (!lastRemote.selfTourAt) { selfDone = false; closeInfo(); refreshMarkerLooks(); return; }   // the teacher already ended the tour
+  freshStudent();
+  selfDone = false; selfGuided = true; selfPos = 0; selfStarted = false;
+  closeInfo(); setTour(true, selfStops[0]);
+}
+function freshStudent() {   // a new student: no checks, no "finished", full text choice back to default (memory only)
+  found.clear(); revealed.clear(); finishShown = false; pendingFinish = false; allWords = false;
+}
+
 // ── desktop card (HTML) ──
 function showCard() {
   const st = infoState(), d = st.dot, tt = t();
   const card = $('card'); card.hidden = false;
   $('card-showme').textContent = tt.showMe; $('card-showme').hidden = true;
+  card.classList.toggle('tour-done', !!st.tourDone);
+  if (st.tourDone) {   // end of a self-guided tour
+    $('card-num').textContent = '\u2713'; $('card-num').classList.add('found');
+    $('card-title').textContent = d.title; $('card-body').textContent = d.text; $('card-body').hidden = false;
+    ['card-facts', 'card-law', 'card-extra', 'card-more', 'card-credit', 'card-read', 'card-moreBtn', 'card-prev', 'card-next', 'card-close', 'card-keys', 'card-words', 'card-think-label', 'card-think'].forEach((id) => { $(id).hidden = true; });
+    $('card-listen').hidden = !st.hasAudio; $('card-listen').textContent = st.playing ? tt.stop : tt.listen;
+    $('card-nextstop').hidden = false; $('card-nextstop').classList.remove('hero'); $('card-nextstop').textContent = tt.startOver;
+    afterCard();
+    return;
+  }
   if (st.notice) {   // Notice first: the prompt, then "Show me" (or wait for the teacher during a tour)
     $('card-num').textContent = st.index + 1; $('card-num').classList.toggle('found', !!st.found);
     $('card-title').textContent = tt.lookClosely;
@@ -866,7 +909,7 @@ function openFromKeyboard(i) {
   focusCard = true; focusBack = i; openInfo(i);
 }
 $('card-close').onclick = closeInfo;
-$('card-nextstop').onclick = () => selfGo();
+$('card-nextstop').onclick = () => (openIndex === 'tour-done' ? startOver() : selfGo());
 $('card-words').onclick = () => { allWords = !allWords; refreshInfo(false); };
 $('card-prev').onclick = () => openInfo(openIndex - 1);
 $('card-next').onclick = () => openInfo(openIndex + 1);
@@ -880,9 +923,15 @@ function toggleMore() {
 $('card-showme').onclick = () => (selfGuided && openIndex === tourStep ? selfGo() : showReading(openIndex));
 
 // ═════════════ tracker / toolbar / options ═══════════════════════
+// the dots that count right now: the tour's stops during a tour (and after a self-guided one ends); otherwise every dot
+function stopsNow() {
+  if (selfGuided || selfDone) return selfStops;
+  if (touring && lastRemote.tour) return stopList(lastRemote);
+  return DOTS.map((_, i) => i);
+}
 function refreshTracker() {
-  const n = DOTS.length;
-  tracker.set(found, n, S.lang);
+  const n = DOTS.length, list = stopsNow();
+  tracker.set(found, list, S.lang);
   tracker.mesh.visible = tracking();
   // 2D page: the numbered dots double as an accessible list (keyboard, screen readers, switch access)
   const el = $('tracker'), tt = t();
@@ -891,15 +940,15 @@ function refreshTracker() {
   el.setAttribute('aria-label', tt.dotsNav);
   $('help').hidden = mode !== 'desktop' || !el.hidden;   // the dot list takes the help line's spot
   el.innerHTML = '';
-  const label = document.createElement('span'); label.textContent = tracking() ? tt.found(found.size, n) : tt.dotsNav; el.append(label);
-  for (let i = 0; i < n; i++) {
+  const label = document.createElement('span'); label.textContent = tracking() ? tt.found(list.filter((i) => found.has(i)).length, list.length) : tt.dotsNav; el.append(label);
+  for (const i of list) {
     const b = document.createElement('button'), done = tracking() && found.has(i);
     const hiddenDot = clueOn() && !revealed.has(i) && !found.has(i);
     b.textContent = done ? '✓' : i + 1; b.dataset.dot = i;
     if (done) b.classList.add('on');
     if (openIndex === i) { b.classList.add('cur'); b.setAttribute('aria-current', 'true'); }
     b.setAttribute('aria-label', hiddenDot ? tt.dotHidden(i + 1) : tt.dotName(i + 1, L(DOTS[i].title, S.lang)) + (done ? ' ✓' : ''));
-    b.disabled = hiddenDot || !selectable(i);
+    b.disabled = hiddenDot || !selectable(i) || selfDone;
     b.onclick = () => openFromKeyboard(i);
     el.append(b);
     if (hadFocus === String(i)) b.focus();
@@ -1291,6 +1340,7 @@ function onPanelButton(id) {
   if (id === 'reveal') return showReading(openIndex);
   if (id === 'nextStop') return nextSelfStop();
   if (id === 'go') return selfGo();   // self-guided: the one big button
+  if (id === 'startOver') return startOver();
   if (id === 'close') closeInfo();
   else if (id === 'next') openInfo(openIndex + 1);
   else if (id === 'prev') openInfo(openIndex - 1);
@@ -1591,10 +1641,10 @@ function applyRemote(r) {
   // guided tour
   if (r.tour) {
     const step = r.tourDot - 1;
-    selfGuided = false;   // the teacher is leading
+    selfGuided = false; clearSelfDone();   // the teacher is leading
     if (!touring || step !== tourStep || r.tourAt > lastTourAt) { lastTourAt = r.tourAt; setTour(true, step); }
   } else if (r.selfTourAt) syncSelfTour(r);
-  else if (touring) { selfGuided = false; setTour(false); }
+  else { if (touring) { selfGuided = false; setTour(false); } clearSelfDone(); }   // tour ended: free exploring
   // teacher pressed "Reveal reading" for this tour step (only counts if pressed after the step began)
   if (touring && !selfGuided && r.reveal === tourStep + 1 && r.revealAt >= (r.tourAt || 0)) showReading(tourStep);
   if (!touring && r.dot && r.dotAt > lastDotAt) { lastDotAt = r.dotAt; pendingDot = r.dot - 1; runPendingDot(); }
@@ -1653,7 +1703,8 @@ function setFrozen(kind) {
 // when they get there. Seated or table size: the stone turns so the dot faces them.
 // Self-guided tour: the teacher picks the stops and starts it; then each student goes at their own pace.
 // The same look-to-open as the teacher's tour: an arrow leads to the stop and it opens when they face it.
-// "Next stop" (on the reading) moves on; after the last stop every dot appears for free exploring.
+// The big Next moves on; after the last stop the student sees "Finished! Please take your headset off." and the other dots
+// stay hidden (no going ahead). "Start over" on that screen resets this headset for the next student; End on the console frees every dot.
 // Nothing is saved: a headset that reloads starts again at the first stop.
 function stopList(r) {
   const n = DOTS.length, list = (Array.isArray(r.stops) ? r.stops : []).map((x) => x - 1).filter((i) => i >= 0 && i < n);
@@ -1663,6 +1714,7 @@ function syncSelfTour(r) {
   if (!DOTS.length) return;
   const list = stopList(r);
   if (r.selfTourAt !== lastSelfAt) {   // started (or restarted) by the teacher
+    if (selfDone || selfGuided) freshStudent();   // a restart: start clean
     lastSelfAt = r.selfTourAt; selfDone = false; selfStops = list; selfPos = 0; selfStarted = false;
     selfGuided = true; setTour(true, selfStops[0]); return;
   }
@@ -1689,8 +1741,14 @@ function selfGo() {
 function nextSelfStop() {
   if (!selfGuided) return;
   if (selfPos < selfStops.length - 1) { selfPos++; setTour(true, selfStops[selfPos]); return; }
-  selfDone = true; selfGuided = false; setTour(false);   // finished: every dot appears
-  if (pendingFinish) { pendingFinish = false; showFinish(); }
+  selfDone = true; selfGuided = false; pendingFinish = false; setTour(false);   // finished: the other dots stay hidden
+  showTourDone();
+}
+function clearSelfDone() {
+  if (!selfDone) return;
+  selfDone = false;
+  if (openIndex === 'tour-done') closeInfo();
+  refreshMarkerLooks(); refreshTracker();
 }
 
 function setTour(on, step) {
@@ -1977,13 +2035,13 @@ renderer.setAnimationLoop((time, frame) => {
   window.__steleReady = true;
   // hooks for automated testing (harmless in normal use)
   window.__dbg = {
-    THREE, camera, controls, root, markers, clueCard, applyRemote, rig, handle, tab, guide, tourRing, setHidden, setHeadset,
+    THREE, found, camera, controls, root, markers, clueCard, applyRemote, rig, handle, tab, guide, tourRing, setHidden, setHeadset,
     debugLines, renderer, anchorObj: () => anchor, anchorState: () => ({ anchor: !!anchor, waiting: !!anchorWait, saved: readSpot() }),
     kitState: () => ({ kit: KIT && KIT.id, exhibit: EX.id, picker: $('exhibit-pick').hidden ? null : [...$('exhibit-pick').options].map((o) => o.value) }),
     practiceState: () => ({ stage: practice && practice.stage, done: practiceDone, card: practiceCard.mesh.visible, hint: hint.mesh.visible && hint.text }),
     noticeState: () => ({ notice: S.notice, phase: noticePhase(openIndex), shown: [...readingShown] }),
     showReading, practiceCard, dotsInfo: () => DOTS.map((d) => ({ id: d.id, hit: d._hit })), ACC, applyAccess, accState: () => ({ ...accNow(), zoom: panel.zoom, speaking, canSpeak: canSpeak(), voices: voices.length }), readText: () => readText(infoState()), toggleRead, syncRemoteAccess,
-    grabState: () => ({ grab: !!grab, placePref, rigAng, hidden }), nextSelfStop, markerLook: () => ({ openFor: Math.round(performance.now() - openedAt), fade: +fadeK.toFixed(2), opacity: markers.map((m) => +m.material.opacity.toFixed(2)), outline: outlines.map((o) => ({ i: o.i, visible: o.mesh.visible })) }), tourState: () => ({ touring, tourStep, tourPending, selfStarted, selfGuided, selfStops: [...selfStops], selfPos, selfDone, turning: !!tourTurn, guide: guide.visible, guideText: guideLabelText, moveOK, headset: HEADSET, room: ROOM, frozen }), freezePanel, isFrozen: () => frozen, rigState: () => ({ rigGoal: rigGoal && rigGoal.toArray(), rigAway, xrFrames }), currentClue, useHint, revealed, toolbar, panel, options, extra, tracker, S, setSetting, openInfo, closeInfo,
+    grabState: () => ({ grab: !!grab, placePref, rigAng, hidden }), nextSelfStop, markerLook: () => ({ openFor: Math.round(performance.now() - openedAt), fade: +fadeK.toFixed(2), opacity: markers.map((m) => +m.material.opacity.toFixed(2)), ring: markers.map((m) => +m.userData.ring.material.opacity.toFixed(2)), tracker: stopsNow(), outline: outlines.map((o) => ({ i: o.i, visible: o.mesh.visible })) }), tourState: () => ({ touring, tourStep, tourPending, selfStarted, selfGuided, selfStops: [...selfStops], selfPos, selfDone, turning: !!tourTurn, guide: guide.visible, guideText: guideLabelText, moveOK, headset: HEADSET, room: ROOM, frozen }), freezePanel, isFrozen: () => frozen, rigState: () => ({ rigGoal: rigGoal && rigGoal.toArray(), rigAway, xrFrames }), currentClue, useHint, revealed, toolbar, panel, options, extra, tracker, S, setSetting, openInfo, closeInfo,
     state: () => ({ mode, placing, S: { ...S }, openIndex, expanded, found: [...found], finishShown, clue: currentClue(), revealed: [...revealed],
       panel: panel.mesh.visible, extra: extra.mesh.visible, options: options.mesh.visible, toolbarItems: toolbar.items,
       ruler: !!ruler?.visible, root: root.position.toArray().map((v) => +v.toFixed(2)), scale: +root.scale.x.toFixed(2),

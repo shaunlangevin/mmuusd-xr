@@ -126,6 +126,7 @@ export class InfoPanel extends CanvasPanel {
       if (st.expanded && d.more) { y += 6 * s; text(L(d.more, lang), `400 ${Math.round(31 * s)}px ${FONT}`, INK); }
       return { ops, height: y };
     }
+    if (st.tourDone) { y += 20 * s; text(L(d.text, lang), `700 ${Math.round(50 * s)}px ${FONT}`, INK, pad, maxW, 1.25); y += 30 * s; return { ops, height: y }; }
     text(L(d.text, lang), `400 ${Math.round(35 * s)}px ${FONT}`, INK);
     if (d.facts) {
       y += 10 * s;
@@ -193,7 +194,10 @@ export class InfoPanel extends CanvasPanel {
     }
     const items = [];
     const read = st.canRead ? { id: 'read', label: st.speaking ? t.stop : t.readBtn, w: 1.3 } : null;
-    if (st.go) {   // self-guided tour: one big Next; the rest steps back (build rule R3)
+    if (st.tourDone) {   // end of a self-guided tour: nothing to do but take the headset off; Start over is small, for the next student
+      if (st.hasAudio) items.push({ id: 'listen', label: st.playing ? t.stop : t.listen, w: 1.1 });
+      items.push({ id: 'startOver', label: t.startOver, w: 1.3 });
+    } else if (st.go) {   // self-guided tour: one big Next; the rest steps back (build rule R3)
       items.push({ id: 'go', label: st.go === 'done' ? t.done : st.go === 'play' ? t.goPlay : t.goNext, w: 3.4, hero: true });
       if (st.hasAudio) items.push({ id: 'listen', label: st.playing ? t.stop : t.listen, w: 1.1 });
       else if (read) items.push(read);
@@ -353,21 +357,22 @@ export class ShowTab extends CanvasPanel {
 // ── "Dots found" tracker (sits above the toolbar) ───────────────
 export class Tracker extends CanvasPanel {
   constructor() { super(1400, 120, 0.84); this.mesh.visible = false; }
-  set(found, total, lang) { this.found = found; this.total = total; this.lang = lang; this.draw(); }
+  // list: the dot indexes to show (the tour's stops during a tour; otherwise every dot), drawn with their real numbers
+  set(found, list, lang) { this.found = found; this.list = list; this.lang = lang; this.draw(); }
   draw() {
-    const ctx = this.ctx, W = this.canvas.width, H = this.canvas.height, t = UI[this.lang || 'en'];
+    const ctx = this.ctx, W = this.canvas.width, H = this.canvas.height, t = UI[this.lang || 'en'], list = this.list || [];
     this.frame(40);
     ctx.fillStyle = INK; ctx.font = `800 44px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillText(t.found(this.found.size, this.total), 40, H / 2);
-    const r = 24, x0 = W - 40 - this.total * (r * 2 + 12) + r;
-    for (let i = 0; i < this.total; i++) {
-      const x = x0 + i * (r * 2 + 12), on = this.found.has(i);
+    ctx.fillText(t.found(list.filter((i) => this.found.has(i)).length, list.length), 40, H / 2);
+    const r = 24, x0 = W - 40 - list.length * (r * 2 + 12) + r;
+    list.forEach((n, k) => {
+      const x = x0 + k * (r * 2 + 12), on = this.found.has(n);
       ctx.beginPath(); ctx.arc(x, H / 2, r, 0, Math.PI * 2);
       ctx.fillStyle = on ? GREEN : 'rgba(255,255,255,0.08)'; ctx.fill();
       ctx.lineWidth = 3; ctx.strokeStyle = on ? GREEN : 'rgba(212,175,106,0.7)'; ctx.stroke();
       ctx.fillStyle = on ? '#10200f' : DIM; ctx.font = `800 26px ${FONT}`; ctx.textAlign = 'center';
-      ctx.fillText(String(i + 1), x, H / 2 + 1);
-    }
+      ctx.fillText(String(n + 1), x, H / 2 + 1);
+    });
     this.tex.needsUpdate = true;
   }
 }
@@ -483,6 +488,26 @@ export function markerTexture(n, found) {
   ctx.lineWidth = 8; ctx.strokeStyle = '#fff8e6'; ctx.stroke();
   ctx.fillStyle = '#1a1612'; ctx.font = `800 66px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText(found ? '✓' : String(n), 64, 68);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  markerCache.set(key, tex);
+  return tex;
+}
+
+// The thin ring a dot turns into while a student reads (build rule R9): it marks the spot without covering the carving.
+// A gold (or green, once found) line with a dark edge so it shows on light or dark stone (R23), and a small number tag on the rim.
+export function ringTexture(n, found) {
+  const key = 'r' + n + (found ? 'f' : '');
+  if (markerCache.has(key)) return markerCache.get(key);
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const ctx = c.getContext('2d'), col = found ? 'rgb(95,191,122)' : 'rgb(232,196,120)';
+  ctx.beginPath(); ctx.arc(128, 128, 104, 0, Math.PI * 2);
+  ctx.lineWidth = 13; ctx.strokeStyle = 'rgba(20,14,8,0.8)'; ctx.stroke();   // dark edge
+  ctx.lineWidth = 6; ctx.strokeStyle = col; ctx.stroke();
+  const tx = 128 + 104 * Math.cos(Math.PI / 4), ty = 128 + 104 * Math.sin(Math.PI / 4);   // number tag, lower right on the rim
+  ctx.beginPath(); ctx.arc(tx, ty, 27, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(20,14,8,0.8)'; ctx.stroke();
+  ctx.fillStyle = '#1a1612'; ctx.font = `800 32px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(found ? '✓' : String(n), tx, ty + 2);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
   markerCache.set(key, tex);
   return tex;

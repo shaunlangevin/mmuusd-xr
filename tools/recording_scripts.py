@@ -52,6 +52,8 @@ for lang in ('en', 'es'):
         out += [f'### `{nn(i)}.mp3` — {d["title"][lang]}', '', quote(paras)]
     f = ex['finish']
     out += [f'### `finish.mp3` — {f["title"][lang]}', '', quote([end(f['title'][lang]), f['text'][lang], f['think'][lang]])]
+    done = {'en': ('Finished!', 'Please take your headset off.'), 'es': ('¡Terminaste!', 'Por favor, quítate el visor.')}[lang]
+    out += [f'### `tour-done.mp3` — {done[0]} (end of a self-guided tour; short and calm)', '', quote(list(done))]
 open(os.path.join(d_path, 'RECORDING-SCRIPT.md'), 'w', encoding='utf-8').write('\n'.join(out).rstrip() + '\n')
 
 # ── prompts and Tell me more ──

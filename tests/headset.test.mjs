@@ -128,12 +128,12 @@ export default (test) => {
     const ts = () => p.evaluate(() => { const D = window.__dbg, t = D.tourState(), s = D.state();
       return { touring: t.touring, self: t.selfGuided, stops: t.selfStops, pos: t.selfPos, done: t.selfDone, open: s.openIndex, notice: D.noticeState().phase,
         playing: s.playing, kind: s.playingKind, btns: D.panel.buttons.map((b) => b.id), next: D.panel.state && D.panel.state.go,
-        shown: D.markers.filter((m) => m.visible).map((m) => m.userData.index) }; });
+        shown: D.markers.filter((m) => m.visible).map((m) => m.userData.index), tracker: D.markerLook().tracker, title: D.panel.state && D.panel.state.dot.title }; });
     await send({ selfTourAt: Date.now(), stops: [1, 2, 5].join(',') }, 1800);
     await openSoon(0); await sleep(300);
     let s = await ts();
     eq([s.touring, s.self, s.stops, s.open, s.notice], [true, true, [0, 1, 4], 0, true], 'starts at stop 1 with the look-closely prompt');
-    eq(s.shown, [0, 1, 4], 'only the stops show');
+    eq(s.shown, [0, 1, 4], 'only the stops show'); eq(s.tracker, [0, 1, 4], 'the progress bar shows only the stops');
     eq(s.btns[0], 'go', 'one big Next button comes first (no waiting for the teacher)'); ok(!s.btns.includes('reveal') && !s.btns.includes('more') && !s.btns.includes('close'), 'and the other buttons step back');
     await sleep(1500);
     s = await ts(); eq([s.playing, s.next], [false, 'play'], 'silent until the student presses Play');
@@ -152,15 +152,21 @@ export default (test) => {
     await press(p, 'panel', 'go'); await sleep(400);
     s = await ts(); eq(s.next, 'done', 'the last stop says Done');
     await press(p, 'panel', 'go'); await sleep(600);
-    s = await ts(); eq([s.touring, s.self, s.done], [false, false, true], 'tour finished'); eq(s.shown.length, 9, 'every dot appears for free exploring');
-    await send({}, 900); s = await ts(); eq(s.touring, false, 'an unchanged record does not restart it');
+    s = await ts(); eq([s.touring, s.self, s.done], [false, false, true], 'tour finished');
+    eq([s.open, s.title, s.shown, s.tracker], ['tour-done', 'Finished!', [], [0, 1, 4]], 'Finished! Please take your headset off: no other dots appear');
+    eq(s.btns, ['startOver'], 'only a small Start over button (no Close, no going ahead)');
+    await send({}, 900); s = await ts(); eq([s.touring, s.open], [false, 'tour-done'], 'an unchanged record does not restart it');
+    await press(p, 'panel', 'startOver'); await openSoon(0);
+    s = await ts(); eq([s.touring, s.self, s.done, s.pos, s.shown, s.next], [true, true, false, 0, [0, 1, 4], 'play'], 'Start over (next student): back to stop 1 on this headset, silent until Play');
+    eq(await p.evaluate(() => [...window.__dbg.found]), [0], 'and the checks are cleared for the next student (only stop 1, now open)');
     await send({ selfTourAt: Date.now() + 5 }, 1800); await openSoon(0);
     s = await ts(); eq([s.touring, s.self, s.pos, s.shown, s.next], [true, true, 0, [0, 1, 4], 'play'], 'Restart for everyone: back to stop 1, silent again');
     await send({ stops: '1,3' }, 1200); s = await ts(); eq([s.stops, s.shown], [[0, 2], [0, 2]], 'the teacher changes the stops mid-tour');
     await send({ selfTourAt: null, tour: true, tourDot: 4, tourAt: Date.now() + 10 }, 1800);
     s = await ts(); eq([s.touring, s.self], [true, false], 'a teacher-led tour takes over'); eq(s.shown.length, 9, 'all dots show again (dimmed)');
+    eq(s.tracker, [0, 2], 'teacher-led: the progress bar shows only the stops too');
     await send({ tour: false, tourAt: Date.now() + 20 }, 900);
-    s = await ts(); eq(s.touring, false, 'tour over');
+    s = await ts(); eq([s.touring, s.tracker.length], [false, 9], 'tour over: all 9 back on the progress bar');
     eq(pageErrors(p), [], 'page errors');
     await p.close();
   });
@@ -220,10 +226,11 @@ export default (test) => {
     let m = await look(); ok(m.opacity.every((o) => o > 0.9), 'nothing open: dots at full strength'); ok(m.outline.every((o) => !o.visible), 'no outline yet');
     await p.evaluate(() => window.__dbg.openInfo(3));
     await p.waitForFunction(() => window.__dbg.markerLook().openFor > 3500, null, { timeout: 20000 }); await sleep(1500);
-    m = await look(); ok(m.opacity.every((o) => o < 0.35), `reading: dots fade so the carving shows (${m.opacity})`);
+    m = await look(); ok(m.opacity.every((o) => o < 0.05), `reading: the solid dots melt away (${m.opacity})`);
+    ok(m.ring[3] > 0.6 && m.ring.every((o, i) => i === 3 || (o > 0.3 && o < 0.6)), `into thin rings: the open dot's bright, the others faint (${m.ring})`);
     eq(m.outline, [{ i: 3, visible: true }], 'the cartouche outline shows while dot 4 is open');
     await p.evaluate(() => window.__dbg.closeInfo()); await sleep(2500);
-    m = await look(); ok(m.opacity.every((o) => o > 0.8), `panel closed: dots come back (${m.opacity})`); ok(!m.outline[0].visible, 'outline gone');
+    m = await look(); ok(m.opacity.every((o) => o > 0.8) && m.ring.every((o) => o < 0.1), `panel closed: solid dots come back (${m.opacity} / ${m.ring})`); ok(!m.outline[0].visible, 'outline gone');
     eq(pageErrors(p), [], 'page errors');
     await p.close();
   });

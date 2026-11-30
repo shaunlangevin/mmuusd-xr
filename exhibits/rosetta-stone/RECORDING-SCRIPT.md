@@ -79,6 +79,12 @@ For this exhibit the clips leave out the facts table and the "Think about it" qu
 >
 > Big question: Pick one belief or practice you found on this stone. Who helped spread it? What question would you ask that person? Talk it over with the people near you.
 
+### `tour-done.mp3` — Finished! (end of a self-guided tour; short and calm)
+
+> Finished!
+>
+> Please take your headset off.
+
 ## Español (have a Spanish speaker check the translation first)
 
 ### `01.mp3` — Un mensaje, tres maneras
@@ -144,3 +150,9 @@ For this exhibit the clips leave out the facts table and the "Think about it" qu
 > ¡Buen trabajo de detective! Esta piedra muestra lo que los egipcios creían sobre su rey y lo que el rey hizo por ellos.
 >
 > Gran pregunta: Elige una creencia o costumbre que encontraste en esta piedra. ¿Quién ayudó a difundirla? ¿Qué pregunta le harías a esa persona? Hablen de esto con las personas que están cerca.
+
+### `tour-done.mp3` — ¡Terminaste! (end of a self-guided tour; short and calm)
+
+> ¡Terminaste!
+>
+> Por favor, quítate el visor.

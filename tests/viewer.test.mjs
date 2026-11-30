@@ -172,8 +172,12 @@ export default (test) => {
     await p.click('#card-showme'); await sleep(300);
     eq(await p.textContent('#card-nextstop'), 'Done ✓', 'the last stop says Done');
     await p.click('#card-nextstop'); await sleep(500);
-    eq(await p.evaluate(() => window.__dbg.tourState().touring), false, 'finished: free exploring');
-    ok(!(await p.isVisible('#card-nextstop')), 'Next stop is gone');
+    eq(await p.evaluate(() => window.__dbg.tourState().touring), false, 'finished');
+    eq([await p.textContent('#card-title'), await p.textContent('#card-body')], ['Finished!', 'Please take your headset off.'], 'the finish card says so');
+    eq(await p.textContent('#card-nextstop'), 'Start over', 'a plain Start over button for the next student'); ok(!(await p.isVisible('#card-close')), 'no Close');
+    ok(await p.evaluate(() => [...document.querySelectorAll('#tracker button')].every((b) => b.disabled)), 'the dot list stays locked (no going ahead)');
+    await p.click('#card-nextstop'); await sleep(800);
+    eq(await p.evaluate(() => [window.__dbg.tourState().touring, window.__dbg.state().openIndex]), [true, 0], 'Start over: back to stop 1');
     eq(pageErrors(p), [], 'page errors');
     await p.close();
   });
