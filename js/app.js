@@ -274,12 +274,12 @@ function buildOutlines() {
 function buildMarkers() {
   markers = DOTS.map((d, i) => {
     const m = new THREE.Mesh(new THREE.CircleGeometry(0.5, 40),
-      new THREE.MeshBasicMaterial({ map: markerTexture(i + 1, false), transparent: true }));
+      new THREE.MeshBasicMaterial({ map: markerTexture(i + 1, false), transparent: true, depthWrite: false }));   // no depth: a faded dot must not fight its ring (the shimmer)
     const halo = new THREE.Mesh(new THREE.RingGeometry(0.56, 0.72, 40),
       new THREE.MeshBasicMaterial({ color: 0xffe2a8, transparent: true, opacity: 0.5, depthWrite: false }));
     const ring = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1),   // the thin ring it turns into while a student reads
       new THREE.MeshBasicMaterial({ map: ringTexture(i + 1, false), transparent: true, opacity: 0, depthWrite: false }));
-    ring.renderOrder = 5; ring.raycast = () => {};   // the dot itself stays the target
+    ring.renderOrder = 6; ring.position.z = 0.02; ring.raycast = () => {};   // a hair in front of the dot; the dot itself stays the target
     m.add(halo, ring); m.userData = { index: i, halo, ring, hover: false, baseOpacity: 1 }; m.renderOrder = 5;
     scene.add(m); return m;
   });
@@ -417,8 +417,8 @@ function toggleRead() { if (speaking) { stopSpeech(); refreshInfo(); } else spea
 // ═════════════ markers per frame ═════════════════════════════════
 // Dots step back while a student reads (build rule R9: remove the cue once it has done its job).
 // Two seconds after a panel opens, each solid dot (and its check mark, glow and tour ring) melts into a thin hollow ring
-// the same size, so the student still sees where to look but the carving shows through. The open dot's ring stays bright;
-// the others go faint. Pointing at a dot, hiding the panel, or moving on brings the solid dots back.
+// the same size, so the student still sees where to look but the carving shows through. Only the open dot keeps its ring;
+// the other dots disappear while reading (Shaun, Dec 1: faint rings shimmered). Pointing at a dot, hiding the panel, or moving on brings the solid dots back.
 const FADE_AFTER = 2000, FADED = 0.12;
 let fadeK = 1, openedAt = 0, lastMarkT = 0, outlines = [];
 function updateMarkers(time) {
@@ -442,9 +442,9 @@ function updateMarkers(time) {
     m.userData.halo.material.opacity = calm() ? 0.35 : 0.25 + 0.3 * (0.5 + 0.5 * Math.sin(time * 0.004 + i));
     const solid = m.userData.hover ? 1 : 1 - (1 - fadeK) / (1 - FADED);   // 1 = the solid dot, 0 = the thin ring
     m.material.opacity = m.userData.baseOpacity * solid; m.userData.halo.material.opacity *= solid;
-    const glow = openIndex === i ? (calm() ? 1 : 0.8 + 0.2 * Math.sin(time * 0.003)) : 0.45;   // the open dot's ring gently pulses
+    const glow = openIndex === i ? (calm() ? 1 : 0.8 + 0.2 * Math.sin(time * 0.003)) : 0;   // the open dot's ring gently pulses; the rest step away
     m.userData.ring.material.opacity = (1 - solid) * glow;
-    m.userData.ring.visible = solid < 0.999;
+    m.userData.ring.visible = solid < 0.999 && glow > 0;
   });
   // the gentle outline on the carving (e.g. the cartouche) while its dot is open
   for (const o of outlines) {

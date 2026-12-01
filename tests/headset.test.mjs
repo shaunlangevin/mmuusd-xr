@@ -227,7 +227,7 @@ export default (test) => {
     await p.evaluate(() => window.__dbg.openInfo(3));
     await p.waitForFunction(() => window.__dbg.markerLook().openFor > 3500, null, { timeout: 20000 }); await sleep(1500);
     m = await look(); ok(m.opacity.every((o) => o < 0.05), `reading: the solid dots melt away (${m.opacity})`);
-    ok(m.ring[3] > 0.6 && m.ring.every((o, i) => i === 3 || (o > 0.3 && o < 0.6)), `into thin rings: the open dot's bright, the others faint (${m.ring})`);
+    ok(m.ring[3] > 0.6 && m.ring.every((o, i) => i === 3 || o === 0), `the open dot becomes a thin ring; the other dots disappear (${m.ring})`);
     eq(m.outline, [{ i: 3, visible: true }], 'the cartouche outline shows while dot 4 is open');
     await p.evaluate(() => window.__dbg.closeInfo()); await sleep(2500);
     m = await look(); ok(m.opacity.every((o) => o > 0.8) && m.ring.every((o) => o < 0.1), `panel closed: solid dots come back (${m.opacity} / ${m.ring})`); ok(!m.outline[0].visible, 'outline gone');

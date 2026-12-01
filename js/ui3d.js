@@ -501,14 +501,14 @@ export function ringTexture(n, found) {
   const c = document.createElement('canvas'); c.width = c.height = 256;
   const ctx = c.getContext('2d'), col = found ? 'rgb(95,191,122)' : 'rgb(232,196,120)';
   ctx.beginPath(); ctx.arc(128, 128, 104, 0, Math.PI * 2);
-  ctx.lineWidth = 13; ctx.strokeStyle = 'rgba(20,14,8,0.8)'; ctx.stroke();   // dark edge
-  ctx.lineWidth = 6; ctx.strokeStyle = col; ctx.stroke();
+  ctx.lineWidth = 15; ctx.strokeStyle = 'rgba(20,14,8,0.8)'; ctx.stroke();   // dark edge
+  ctx.lineWidth = 8; ctx.strokeStyle = col; ctx.stroke();   // thick enough not to sparkle at a distance
   const tx = 128 + 104 * Math.cos(Math.PI / 4), ty = 128 + 104 * Math.sin(Math.PI / 4);   // number tag, lower right on the rim
   ctx.beginPath(); ctx.arc(tx, ty, 27, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
   ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(20,14,8,0.8)'; ctx.stroke();
   ctx.fillStyle = '#1a1612'; ctx.font = `800 32px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText(found ? '✓' : String(n), tx, ty + 2);
-  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   markerCache.set(key, tex);
   return tex;
 }
